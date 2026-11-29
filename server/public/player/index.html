@@ -124,8 +124,11 @@
 </style>
 </head>
 <body>
-  <video id="videoA" class="layer" muted playsinline preload="auto"></video>
-  <video id="videoB" class="layer" muted playsinline preload="auto"></video>
+  <!-- poster: a transparent 1x1 image. Without one, Android TV WebView paints
+       its own play-button placeholder whenever a video has no frame to show
+       (loading, reloading, mid-fade) — the "play button" on Google TV sticks. -->
+  <video id="videoA" class="layer" muted playsinline preload="auto" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+  <video id="videoB" class="layer" muted playsinline preload="auto" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
   <img id="imageA" class="layer" alt="">
   <img id="imageB" class="layer" alt="">
   <div id="slideA" class="layer slide-layer"></div>
@@ -140,7 +143,7 @@
 
   <div id="override">
     <div class="bg"></div>
-    <video id="overrideVideo" muted playsinline loop preload="auto"></video>
+    <video id="overrideVideo" muted playsinline loop preload="auto" poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
     <canvas id="confetti"></canvas>
     <div class="text">
       <div class="headline" id="overrideHeadline"></div>

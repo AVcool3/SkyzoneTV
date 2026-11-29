@@ -83,6 +83,7 @@
   let errorRetryTimer = null;
   let videoRetryTimer = null; // pending play() retry for the active video
   let videoRevealTimer = null; // fallback reveal if 'playing' never fires
+  let preloadTimer = null;     // deferred preload while a fade-out finishes
 
   function clearSlotHandlers(slot) {
     slot.video.onended = slot.video.onerror = slot.video.onplaying = null;
@@ -398,7 +399,12 @@
     const recentFreezes = freezes.filter(t => t > Date.now() - 30 * 60000).length;
     reportStatus();
     if (recentFreezes >= 2 && canReload()) { healReload(); return; }
-    if (playlist.length > 1) next(); else startCurrent();
+    if (playlist.length > 1) {
+      // Empty the frozen element so it reloads cleanly next time round.
+      const stuck = activeSlot.video;
+      try { stuck.removeAttribute('src'); stuck.load(); } catch (_err) {}
+      next();
+    } else startCurrent(true);
   }, 5000);
 
   // --- rendering ---------------------------------------------------------
@@ -514,7 +520,9 @@
     }
   }
 
-  function startCurrent() {
+  // fresh: reload the file even if this slot already holds it (freeze and
+  // error recovery want a clean decoder).
+  function startCurrent(fresh) {
     const item = playlist[current];
     if (!item) { show('idle'); return; }
     clearTimeout(errorRetryTimer);
@@ -562,7 +570,12 @@
       slot.image.classList.remove('visible');
       slot.slide.classList.remove('visible');
       stopCompVideos(slot.slide);
-      slot.video.src = item.url;
+      // Keep the copy the standby slot already preloaded. Assigning src again
+      // restarts loading from nothing: the preload is wasted and, on Android
+      // TV, WebView shows its play-button placeholder until a frame arrives.
+      const absUrl = new URL(item.url, location.href).href;
+      if (fresh || slot.video.error || slot.video.src !== absUrl) slot.video.src = item.url;
+      else if (slot.video.ended || slot.video.currentTime > 0) slot.video.currentTime = 0;
       slot.video.loop = playlist.length === 1;
       // Reveal only once frames are actually rendering: a VISIBLE paused
       // video makes old Android/Fire TV WebViews paint a big play glyph
@@ -592,7 +605,12 @@
       slot.video.onended = next;
       slot.video.onerror = failOnce;
     }
-    preloadNext();
+    // With a fade, the outgoing slot stays visible for 0.7s. Loading the next
+    // file into it now would wipe its picture mid-fade (a placeholder, or a
+    // flash of the next video's first frame), so preload once it has faded.
+    clearTimeout(preloadTimer);
+    if (transitionMode === 'fade') preloadTimer = setTimeout(preloadNext, 900);
+    else preloadNext();
     reportStatus();
   }
 
@@ -610,7 +628,7 @@
         // Retry only if we're still in normal playlist mode by then.
         if (playlist.length > 0 && state && state.power !== 'off' && !state.override) {
           show('playlist');
-          startCurrent();
+          startCurrent(true);
         }
       }, 30000);
       return;
