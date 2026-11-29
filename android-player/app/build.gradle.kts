@@ -22,8 +22,8 @@ android {
         applicationId = "com.parkcast.player"
         minSdk = 22          // Fire TV Stick (2nd gen+) and all Google TV devices
         targetSdk = 36       // current Google Play target requirement
-        versionCode = 6
-        versionName = "1.3.1"
+        versionCode = 7
+        versionName = "1.3.2"
         // Fresh installs connect here automatically — no setup screen. The
         // MENU (☰) remote button still opens the address dialog to override
         // it (demos, migrations, a different venue's server).

@@ -3,6 +3,7 @@ package com.parkcast.player
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -33,6 +34,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private val prefs by lazy { getSharedPreferences("parkcast", MODE_PRIVATE) }
     private var loadWatchdog: Runnable? = null
+    // A new ARGB_8888 bitmap starts fully transparent.
+    private val transparentPoster: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
     private var backCount = 0
     private var lastBackAt = 0L
 
@@ -53,7 +56,15 @@ class MainActivity : AppCompatActivity() {
             useWideViewPort = true
         }
         webView.setBackgroundColor(android.graphics.Color.BLACK)
-        webView.webChromeClient = WebChromeClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            // WebView paints a gray play-button placeholder on any <video>
+            // that has no frame to show yet and no poster: it flashed on the
+            // screens while videos loaded or faded. A signage screen never
+            // wants it, so hand WebView a transparent pixel instead. (The web
+            // player also sets a transparent poster; this covers any video
+            // that doesn't, e.g. an older cached copy of the player.)
+            override fun getDefaultVideoPoster(): Bitmap = transparentPoster
+        }
         webView.webViewClient = object : WebViewClient() {
             override fun onReceivedError(
                 view: WebView, request: WebResourceRequest, error: WebResourceError
