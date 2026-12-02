@@ -262,9 +262,14 @@
         // can resume this loop from the cache.
         try {
           const urls = (e.data.match(/"\/media\/[^"]+"/g) || []).map(s => s.slice(1, -1));
-          if (urls.length) wantedMedia = urls;
+          if (urls.length) {
+            wantedMedia = urls;
+            for (const u of urls) { const p = pathOf(u); if (!firstWanted[p]) firstWanted[p] = Date.now(); }
+          }
           if (urls.length && navigator.serviceWorker && navigator.serviceWorker.controller) {
             navigator.serviceWorker.controller.postMessage({ type: 'retain', urls });
+            // ask which files are stored, so new ones wait until they are
+            navigator.serviceWorker.controller.postMessage({ type: 'stats', urls });
           }
           if (msg.approved !== false) localStorage.setItem('parkcast.lastState', e.data);
         } catch (_err) {}
@@ -329,6 +334,33 @@
   // worker takes a moment to install on first launch).
   let wantedMedia = [];
   let cacheInfo = null;
+  // Which /media/ files are fully stored on this TV. A new video joins the
+  // rotation only once its copy is complete: playing it earlier meant
+  // streaming it over a park connection that every TV is busy downloading
+  // the same file on, and the picture froze. Exceptions, so nothing is
+  // skipped forever: a file the TV can't store (storage full) streams right
+  // away, and any file still not stored 15 minutes after it arrived streams.
+  // Without a working cache (storedKnown false) every item plays, as before.
+  let storedMedia = new Set(), storedKnown = false;
+  const cantStore = new Set();
+  const firstWanted = {};
+  const STREAM_AFTER_MS = 15 * 60000;
+  function playable(item) {
+    if (!storedKnown || !item || !item.url) return true;
+    const p = pathOf(item.url);
+    return storedMedia.has(p) || cantStore.has(p) || (firstWanted[p] && Date.now() - firstWanted[p] > STREAM_AFTER_MS);
+  }
+  // The next item to show after `from`, skipping files still downloading.
+  // If nothing else is ready, the same item plays again; if nothing at all is
+  // stored yet (a brand-new TV), items play in order as they always did.
+  function nextPlayable(from) {
+    for (let k = 1; k <= playlist.length; k++) { const i = (from + k) % playlist.length; if (playable(playlist[i])) return i; }
+    return (from + 1) % playlist.length;
+  }
+  function firstPlayable() {
+    for (let i = 0; i < playlist.length; i++) if (playable(playlist[i])) return i;
+    return 0;
+  }
   const pathOf = u => { try { return new URL(u, location.href).pathname; } catch (_err) { return u; } };
   function checkCache() {
     const want = Array.from(new Set(wantedMedia.map(pathOf)));
@@ -342,8 +374,11 @@
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', e => {
       const d = e.data || {};
+      if (d.type === 'stored' && typeof d.path === 'string') { storedMedia.add(d.path); return; }
+      if (d.type === 'cantstore' && typeof d.path === 'string') { cantStore.add(d.path); return; }
       if (d.type !== 'stats' || !Array.isArray(d.cachedMedia)) return;
       const have = new Set(d.cachedMedia);
+      storedMedia = have; storedKnown = true;
       const want = Array.from(new Set(wantedMedia.map(pathOf)));
       cacheInfo = { on: true, cached: want.filter(p => have.has(p)).length, total: want.length };
     });
@@ -489,9 +524,24 @@
       // Same playlist, already playing — don't restart mid-item.
       if (list.length > 0) { playlist = list; show('playlist'); resume(); return; }
     }
+    // If the video on screen is still in the new list (say, a new video was
+    // added), it keeps playing and the rotation carries on from there,
+    // instead of every TV jumping back to the first item mid-video.
+    // Otherwise the new list starts from the top.
+    const onScreen = playlist[current];
+    const showing = !overrideEl.classList.contains('visible') && !off.classList.contains('visible') && !idle.classList.contains('visible');
+    const keepAt = showing && onScreen && onScreen.url ? list.findIndex(x => x.url === onScreen.url && x.type === onScreen.type) : -1;
+    if (keepAt >= 0) {
+      playlistKey = key; playlist = list; current = keepAt;
+      activeSlot.video.loop = list.length === 1;
+      if (onScreen.type === 'image' && list.length > 1 && !imageTimer) imageTimer = setTimeout(next, (list[keepAt].durationSec || 8) * 1000);
+      clearTimeout(preloadTimer);
+      if (transitionMode === 'fade') preloadTimer = setTimeout(preloadNext, 900); else preloadNext();
+      return;
+    }
     playlistKey = key;
     playlist = list;
-    current = 0;
+    current = firstPlayable();
     if (playlist.length === 0) { show('idle'); return; }
     show('playlist');
     startCurrent();
@@ -638,7 +688,7 @@
 
   function preloadNext() {
     if (playlist.length < 2) return;
-    const nextItem = playlist[(current + 1) % playlist.length];
+    const nextItem = playlist[nextPlayable(current)];
     if (!nextItem.url) return; // slides/designs render live — nothing to fetch
     const abs = new URL(nextItem.url, location.href).href;
     if (nextItem.type === 'image') {
@@ -653,7 +703,7 @@
     clearTimeout(imageTimer);
     imageTimer = null;
     if (playlist.length === 0) { show('idle'); return; }
-    current = (current + 1) % playlist.length;
+    current = nextPlayable(current);
     if (playlist.length >= 2) {
       // Swap slots: standby already has the next item preloaded.
       const t = activeSlot; activeSlot = standbySlot; standbySlot = t;

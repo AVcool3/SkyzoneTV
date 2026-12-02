@@ -11,7 +11,9 @@ const BANNED = [
   [/\?\.(?!\d)/, 'optional chaining ?.'],
   [/\?\?/, 'nullish coalescing ??'],
   [/\d_\d/, 'numeric separator (60_000)'],
-  [/\.(replaceAll|flat|flatMap|matchAll|at)\(/, 'post-2018 array/string method'],
+  // (clients.matchAll() is the Service Worker Clients API, as old as service
+  // workers themselves — not String.prototype.matchAll.)
+  [/(?<!\bclients)\.(replaceAll|flat|flatMap|matchAll|at)\(/, 'post-2018 array/string method'],
   [/\bObject\.fromEntries\b/, 'Object.fromEntries']
 ];
 

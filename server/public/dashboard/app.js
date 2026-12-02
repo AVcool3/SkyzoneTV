@@ -1884,8 +1884,42 @@
       if (decks.length === 0) toast('Accepted: video (.mp4, .webm, .mov), photos (.jpg, .png, .gif, .webp), or PowerPoint (.pptx)', true);
       return;
     }
+    accepted.forEach(checkVideoWeight);
     uploadQueue.push(...accepted);
     if (!uploadActive) { uploadActive = true; uploadDone = 0; uploadFailed = []; uploadNext(); }
+  }
+
+  // Videos play on the TVs exactly as uploaded, and a 4K or very high-bitrate
+  // file is more than a $30 streaming stick can decode smoothly: it stutters
+  // or freezes. Read each video's size and bitrate here, before it reaches a
+  // screen, and say how to export it instead.
+  function checkVideoWeight(file) {
+    if (!/\.(mp4|m4v|webm|mov)$/i.test(file.name)) return;
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    let finished = false;
+    const done = msg => {
+      if (finished) return;
+      finished = true;
+      v.removeAttribute('src');
+      URL.revokeObjectURL(url);
+      if (msg) toast(msg, true);
+    };
+    v.preload = 'metadata';
+    v.muted = true;
+    v.onloadedmetadata = () => {
+      const w = v.videoWidth, h = v.videoHeight;
+      const mbps = v.duration > 0 && isFinite(v.duration) ? file.size * 8 / v.duration / 1e6 : 0;
+      const heavy = [];
+      if (Math.max(w, h) > 1920 || Math.min(w, h) > 1080) heavy.push(Math.min(w, h) >= 2160 ? '4K' : `${w}×${h}`);
+      if (mbps > 20) heavy.push(`${Math.round(mbps)} Mbps`);
+      done(heavy.length
+        ? `“${file.name}” is ${heavy.join(', ')}. TV sticks can stutter or freeze on files this heavy. For smooth playback, export it as a 1080p MP4 (H.264, under 10 Mbps).`
+        : null);
+    };
+    v.onerror = () => done(`This browser can’t read “${file.name}”, so the TVs may not play it either. Export it as a 1080p MP4 (H.264); iPhone videos often need this.`);
+    setTimeout(() => done(null), 20000);
+    v.src = url;
   }
 
   // ---------- PowerPoint import ----------

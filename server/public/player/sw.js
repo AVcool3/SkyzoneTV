@@ -100,14 +100,24 @@ function startDownload(cache, pathname) {
 }
 
 async function fullDownload(cache, pathname) {
-  let stored = false;
+  let stored = false, full = false;
   try {
     const res = await fetch(pathname); // no Range header -> full 200 body
-    // Only a complete, healthy body is worth keeping; put() may also throw
-    // on storage quota, which simply leaves this file streaming as before.
-    if (res.status === 200) { await cache.put(pathname, res); stored = true; }
+    // Only a complete, healthy body is worth keeping. put() throws if the
+    // body breaks off (prefetch retries later) or if storage is full.
+    if (res.status === 200) {
+      try { await cache.put(pathname, res); stored = true; }
+      catch (err) { full = !!err && err.name === 'QuotaExceededError'; }
+    }
   } catch (_err) {}
   downloading.delete(pathname);
+  // Players only rotate in files that are fully stored: tell them this one
+  // is ready, or that it never will be (so they stream it instead).
+  if (stored || full) {
+    try {
+      for (const c of await self.clients.matchAll()) c.postMessage({ type: stored ? 'stored' : 'cantstore', path: pathname });
+    } catch (_err) {}
+  }
   return stored;
 }
 
