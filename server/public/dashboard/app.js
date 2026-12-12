@@ -451,6 +451,9 @@
       : 'Its media storage hasn’t started. Restart the ParkCast app on this TV; if this warning stays, tell ParkCast support.';
     return `<div class="tv-warn">This TV isn’t storing its videos, so it downloads every video again on every loop — the biggest cost on your hosting bill. ${fix}</div>`;
   }
+  // A TV drawing below 1080p makes everything on it soft, however good the files.
+  const lowScreen = tv => tv.online && !!tv.screen && tv.screen.w > 0 && Math.min(tv.screen.w, tv.screen.h) < 1000;
+  const resLabel = r => String(r).replace('x', '×');
   // Crashed/restarted or froze repeatedly in the last 24 hours (the TV counts).
   const unstable = tv => !!tv.health && (tv.health.restarts >= 4 || tv.health.freezes >= 3);
   function unstableWarning(tv) {
@@ -472,6 +475,7 @@
     const old = paired.filter(t => t.device && t.device.old);
     const shaky = paired.filter(unstable);
     const uncached = paired.filter(notCaching);
+    const soft = paired.filter(lowScreen);
     const parts = [`<b>${paired.length}</b> screen${paired.length === 1 ? '' : 's'}`,
       `<span class="h-ok">${online.length} online</span>`];
     if (offlineRecent.length) parts.push(`<span class="h-warn">${offlineRecent.length} offline</span>`);
@@ -480,7 +484,8 @@
     if (old.length) parts.push(`<span class="h-bad">${old.length} too old to stay connected</span>`);
     if (shaky.length) parts.push(`<span class="h-bad">${shaky.length} crashing or freezing</span>`);
     if (uncached.length) parts.push(`<span class="h-bad">${uncached.length} not storing media</span>`);
-    const allGood = online.length === paired.length && !clock.length && !old.length && !shaky.length && !uncached.length;
+    if (soft.length) parts.push(`<span class="h-warn">${soft.length} drawing below 1080p</span>`);
+    const allGood = online.length === paired.length && !clock.length && !old.length && !shaky.length && !uncached.length && !soft.length;
     box.className = 'tv-health' + (allGood ? ' good' : '');
     box.innerHTML = `<div class="h-line">${allGood ? '✓ Every screen is online and healthy · ' : ''}${parts.join(' · ')}</div>
       ${stale.length && isOwner() ? `<button class="btn tiny danger" id="removeStaleBtn">Remove ${stale.length} screen${stale.length === 1 ? '' : 's'} not seen for over a day…</button>` : ''}`;
@@ -554,18 +559,20 @@
         ${tv.device && tv.device.old ? '<div class="tv-warn">This TV’s system is too old to trust the server’s security certificate, so it keeps dropping out. Replace the streaming stick with a current one.</div>' : ''}
         ${unstable(tv) ? unstableWarning(tv) : ''}
         ${notCaching(tv) ? cacheWarning(tv) : ''}
+        ${lowScreen(tv) ? `<div class="tv-warn">This TV draws at only ${tv.screen.w}×${tv.screen.h}, so everything on it looks soft. On the stick, open Settings → Display &amp; Sound (on some sticks under System) → Resolution, pick 1080p or 4K, then reopen the ParkCast app.</div>` : ''}
         ${!tv.online && tv.lastSeen ? `<div class="tv-meta">Last seen ${esc(fmtTime(tv.lastSeen))}. If this TV was replaced or reinstalled, use <b>Replace TV</b> so it keeps this screen’s name, playlist and parties.</div>` : ''}
         ${Math.abs(tv.clockSkewMs || 0) >= 5 * 60000 ? `<div class="tv-warn">This TV thinks it's ${esc(fmtTime(new Date(Date.now() + tv.clockSkewMs).toISOString()))}. Fix its date and time (or let it reach an internet time server) — a wrong clock stops it connecting.</div>` : ''}
         <div class="tv-now">${tv.power === 'off' ? 'Screen off' :
           tv.override ? `Birthday takeover until ${fmtTime(tv.override.endsAt)}` :
           pl ? `Playlist: <span class="playing">${esc(pl.name)}</span>` :
           playlistNames.length ? `Loop: <span class="playing">${esc(playlistNames.join(' → '))}</span>` :
-          'No media assigned'}</div>
+          'No media assigned'}${tv.showing && tv.power !== 'off' && !tv.override ? ` <span class="tv-res">· showing ${resLabel(tv.showing)}</span>` : ''}</div>
         ${tv.override ? '<div class="tv-actions"><button class="btn tiny" data-act="clear">Stop takeover</button></div>' : ''}
         <button class="btn content-btn" data-act="media">Content…</button>
         <div class="tv-foot">
           <span class="tv-meta">${esc([tv.device ? tv.device.label : '', tv.pairedAt ? `paired ${fmtTime(tv.pairedAt)}` : '',
-            tv.cache && tv.cache.on && tv.cache.total ? `${tv.cache.cached}/${tv.cache.total} files stored` : ''].filter(Boolean).join(' · '))}</span>
+            tv.cache && tv.cache.on && tv.cache.total ? `${tv.cache.cached}/${tv.cache.total} files stored` : '',
+            tv.screen && tv.screen.w ? `${tv.screen.w}×${tv.screen.h} screen` : ''].filter(Boolean).join(' · '))}</span>
           <button class="btn tiny${tv.online ? '' : ' primary'}" data-act="replace" title="Put a different TV or reinstalled app in this screen's place">Replace TV…</button>
         </div>`;
 
@@ -673,7 +680,27 @@
     bar.appendChild(add);
   }
 
+  // Each file's resolution, read from its own preview as it loads, so staff
+  // can spot the low-res file that makes a screen look soft.
+  function showMediaRes(e) {
+    const el = e.target;
+    if (!el || !el.classList || !el.classList.contains('thumb')) return; // the file itself, not parts of a design
+    const wrap = el.closest('.thumb-wrap');
+    const badge = wrap && wrap.querySelector('.res-badge');
+    const w = el.videoWidth || el.naturalWidth, h = el.videoHeight || el.naturalHeight;
+    if (!badge || !w || !h) return;
+    const lines = Math.min(w, h);
+    badge.textContent = lines >= 2160 ? '4K' : lines >= 1080 ? '1080p' : lines >= 720 ? '720p' : `${w}×${h}`;
+    badge.classList.toggle('low', lines < 720);
+    badge.title = `${w}×${h}` + (lines < 720 ? ' — below 720p, looks blurry on TVs' : '');
+  }
+  let mediaResHooked = false;
   function renderMedia() {
+    if (!mediaResHooked) {
+      mediaResHooked = true;
+      $('mediaList').addEventListener('loadedmetadata', showMediaRes, true);
+      $('mediaList').addEventListener('load', showMediaRes, true);
+    }
     renderFolderBar();
     const list = $('mediaList');
     list.innerHTML = '';
@@ -702,7 +729,7 @@
             ${(state.folders || []).map(f => `<option value="${esc(f.id)}" ${m.folderId === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}
           </select></label>` : '';
       card.innerHTML = `
-        <div class="thumb-wrap">${thumbHtml(m)}<span class="type-badge">${typeBadge}</span></div>
+        <div class="thumb-wrap">${thumbHtml(m)}<span class="type-badge">${typeBadge}</span><span class="res-badge"></span></div>
         <div class="m-row">
           <input class="m-label" value="${esc(m.label)}" title="Click to rename">
           <div class="kebab">
@@ -1885,6 +1912,7 @@
       return;
     }
     accepted.forEach(checkVideoWeight);
+    accepted.forEach(checkImageSize);
     uploadQueue.push(...accepted);
     if (!uploadActive) { uploadActive = true; uploadDone = 0; uploadFailed = []; uploadNext(); }
   }
@@ -1893,6 +1921,20 @@
   // file is more than a $30 streaming stick can decode smoothly: it stutters
   // or freezes. Read each video's size and bitrate here, before it reaches a
   // screen, and say how to export it instead.
+  // A photo below 720p looks blurry stretched across a TV.
+  function checkImageSize(file) {
+    if (!/\.(jpe?g|png|gif|webp)$/i.test(file.name)) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const w = img.naturalWidth, h = img.naturalHeight;
+      URL.revokeObjectURL(url);
+      if (w && h && Math.min(w, h) < 720) toast(`“${file.name}” is only ${w}×${h}, so it will look blurry on the TVs. Use 1920×1080 for the sharpest picture.`, true);
+    };
+    img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  }
+
   function checkVideoWeight(file) {
     if (!/\.(mp4|m4v|webm|mov)$/i.test(file.name)) return;
     const url = URL.createObjectURL(file);
@@ -1913,6 +1955,10 @@
       const heavy = [];
       if (Math.max(w, h) > 1920 || Math.min(w, h) > 1080) heavy.push(Math.min(w, h) >= 2160 ? '4K' : `${w}×${h}`);
       if (mbps > 20) heavy.push(`${Math.round(mbps)} Mbps`);
+      if (!heavy.length && w && h && Math.min(w, h) < 720) {
+        done(`“${file.name}” is only ${w}×${h}, so it will look blurry on the TVs. Use 1920×1080 for the sharpest picture.`);
+        return;
+      }
       done(heavy.length
         ? `“${file.name}” is ${heavy.join(', ')}. TV sticks can stutter or freeze on files this heavy. For smooth playback, export it as a 1080p MP4 (H.264, under 10 Mbps).`
         : null);

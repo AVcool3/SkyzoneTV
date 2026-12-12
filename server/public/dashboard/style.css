@@ -603,3 +603,12 @@ video::-webkit-media-controls-overlay-play-button { display: none !important; -w
   font-size: 11px; font-weight: 700; letter-spacing: 0.05em; border-radius: 999px;
   padding: 1px 8px; background: var(--blue-soft); color: var(--blue); margin-left: 6px;
 }
+
+/* resolution of each file, from its own preview */
+.res-badge {
+  position: absolute; top: 8px; right: 8px; font-size: 11px; font-weight: 700;
+  background: rgba(24, 24, 27, 0.8); color: #fff; padding: 2px 8px; border-radius: 999px;
+}
+.res-badge:empty { display: none; }
+.res-badge.low { background: #b91c1c; }
+.tv-res { color: var(--muted, #71717a); font-weight: 400; }

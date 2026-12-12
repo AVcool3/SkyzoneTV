@@ -322,7 +322,17 @@
       freezes: recent('parkcast.freezes').length,
       uptimeMin: Math.round((Date.now() - pageStartedAt) / 60000)
     };
-    ws.send(JSON.stringify({ type: 'status', nowPlaying, clockSkewMs, health, cache: cacheInfo, device: { ua: navigator.userAgent } }));
+    // What this TV really draws at (TV browsers lay out at e.g. 960x540 and
+    // scale 2x), and the resolution of the file on screen, so the dashboard
+    // can show which link is making a screen look soft.
+    const dpr = window.devicePixelRatio || 1;
+    const screenPx = { w: Math.round(innerWidth * dpr), h: Math.round(innerHeight * dpr) };
+    let showing = null;
+    const sv = activeSlot.video, si = activeSlot.image;
+    if (sv.classList.contains('visible') && sv.videoWidth) showing = sv.videoWidth + 'x' + sv.videoHeight;
+    else if (si.classList.contains('visible') && si.naturalWidth) showing = si.naturalWidth + 'x' + si.naturalHeight;
+    ws.send(JSON.stringify({ type: 'status', nowPlaying, clockSkewMs, health, cache: cacheInfo,
+      screen: screenPx, showing, device: { ua: navigator.userAgent } }));
   }
   setInterval(reportStatus, 10000);
 
@@ -374,7 +384,15 @@
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', e => {
       const d = e.data || {};
-      if (d.type === 'stored' && typeof d.path === 'string') { storedMedia.add(d.path); return; }
+      if (d.type === 'stored' && typeof d.path === 'string') {
+        storedMedia.add(d.path);
+        // keep the dashboard's "n/m files stored" current as files land
+        if (cacheInfo && cacheInfo.on) {
+          const want = Array.from(new Set(wantedMedia.map(pathOf)));
+          cacheInfo = { on: true, cached: want.filter(p => storedMedia.has(p)).length, total: want.length };
+        }
+        return;
+      }
       if (d.type === 'cantstore' && typeof d.path === 'string') { cantStore.add(d.path); return; }
       if (d.type !== 'stats' || !Array.isArray(d.cachedMedia)) return;
       const have = new Set(d.cachedMedia);

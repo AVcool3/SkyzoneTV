@@ -474,7 +474,19 @@
     }));
   }
 
+  // Smoothness beats sharpness: if this stick can't hold ~45 fps at full
+  // resolution in the first seconds of a takeover, draw at page resolution
+  // from then on (the old behaviour).
+  let dprCap = 2, checkFrom = 0, checkFrames = 0;
+
   function frame(now) {
+    if (checkFrom && now >= checkFrom) {
+      checkFrames++;
+      if (now - checkFrom >= 2000) {
+        if (checkFrames / ((now - checkFrom) / 1000) < 45) { dprCap = 1; resize(); }
+        checkFrom = 0;
+      }
+    }
     const t = (now - t0) / 1000;
     ctx.clearRect(0, 0, W, H);
     if (!hasVideo) {
@@ -495,8 +507,18 @@
 
   function resize() {
     if (!canvas) return;
-    canvas.width = W = innerWidth;
-    canvas.height = H = innerHeight;
+    // Draw at the TV's real pixels. TV browsers lay a page out at e.g.
+    // 960x540 and scale it 2x to fill a 1920x1080 screen, so a canvas sized
+    // in page units held a quarter of the pixels and was stretched: soft
+    // confetti, balloons and emoji. All drawing stays in page units (W, H);
+    // the transform maps them onto the full-resolution canvas. Capped at 2x
+    // so the animation stays light on cheap sticks.
+    const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
+    W = innerWidth;
+    H = innerHeight;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // resizing a canvas resets its transform
     M = Math.min(W, H);
   }
 
@@ -518,6 +540,8 @@
         : (THEMES[key] || THEMES.party).confetti;
       buildConfetti(colors);
       t0 = performance.now();
+      checkFrames = 0;
+      checkFrom = dprCap > 1 && (window.devicePixelRatio || 1) > 1 ? t0 + 500 : 0;
       raf = requestAnimationFrame(frame);
     },
     stop() {

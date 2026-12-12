@@ -251,6 +251,8 @@ function tvPublic(t) {
     device: describeDevice(t.device?.ua),
     health: t.health ? { restarts: t.health.restarts, freezes: t.health.freezes } : null,
     cache: t.cache || null,
+    screen: t.screen || null,
+    showing: t.showing || null,
     override: t.override ? { name: t.override.name, endsAt: t.override.endsAt } : null
   };
 }
@@ -2159,14 +2161,20 @@ wss.on('connection', (ws, req) => {
         cached: count(c.cached, 9999), total: count(c.total, 9999)
       } : null;
       const cacheChanged = !!cache && JSON.stringify(cache) !== JSON.stringify(tv.cache || null);
+      // Resolution: what the TV draws at, and the file on screen right now.
+      const scr = msg.screen && typeof msg.screen === 'object' ? { w: count(msg.screen.w, 20000), h: count(msg.screen.h, 20000) } : null;
+      const showing = typeof msg.showing === 'string' && /^\d{1,5}x\d{1,5}$/.test(msg.showing) ? msg.showing : null;
+      const screenChanged = !!scr && scr.w > 0 && (tv.screen?.w !== scr.w || tv.screen?.h !== scr.h);
       // nowPlaying changes every item, so it alone doesn't force a disk write.
-      const durable = (tv.clockSkewMs || 0) !== skew || deviceChanged || healthChanged || cacheChanged;
-      const changed = durable || tv.nowPlaying !== nowPlaying;
+      const durable = (tv.clockSkewMs || 0) !== skew || deviceChanged || healthChanged || cacheChanged || screenChanged;
+      const changed = durable || tv.nowPlaying !== nowPlaying || (tv.showing || null) !== showing;
       tv.nowPlaying = nowPlaying;
       tv.clockSkewMs = skew;
       if (deviceChanged) tv.device = { ua };
       if (health) tv.health = health;
       if (cache) tv.cache = cache;
+      if (screenChanged) tv.screen = scr;
+      tv.showing = showing;
       // Persist heartbeats at most once a minute per TV — every 10s status
       // from every screen was rewriting the whole db.json continuously.
       if (durable || !tv._seenSavedAt || Date.now() - tv._seenSavedAt > 60_000) {
